@@ -16,7 +16,7 @@ jobs:
 
   build:
     name: Pull
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - name: Before freeing up disk space
       run: |
@@ -25,22 +25,19 @@ jobs:
         df -hT
         echo "=============================================================================="
 
-    # 增加可用磁盘空间
-    - name: Maximize build space
-      uses: easimon/maximize-build-space@master
+    # 关键改动 1：移除已失效的 easimon/maximize-build-space，
+    # 改用活跃维护的 jlumbroso/free-disk-space。
+    # 注意：此步骤放在 checkout 之前，确保空间在问题发生前就被释放。
+    - name: Free Disk Space (Pre-checkout)
+      uses: jlumbroso/free-disk-space@main
       with:
-
-        root-reserve-mb: 2048
-        swap-size-mb: 128
-        remove-dotnet: 'true'
-        remove-haskell: 'true'
-        # 如果空间还是不够用，可以把以下开启，清理出更多空间
-        # remove-android: 'true'
-        # remove-codeql: 'true'
-        build-mount-path: '/var/lib/docker/'
-
-    - name: Restart docker
-      run: sudo service docker restart
+        tool-cache: false        # 后续若需预装 Node/Go/Python，保留工具缓存
+        android: true            # 清理 Android SDK（通常很大）
+        dotnet: true
+        haskell: true
+        large-packages: true
+        docker-images: true      # 清理预装的 Docker 镜像
+        swap-storage: true
 
     - name: Free up disk space complete
       run: |
@@ -143,15 +140,16 @@ jobs:
             docker tag $image $new_image
             echo "docker push $new_image"
             docker push $new_image
+
+            # 关键改动 2：用 docker system prune 替代简单的 docker rmi。
+            # docker rmi 只删除指定标签，无法清理 pull 过程中产生的中间层、
+            # 构建缓存以及悬空镜像；docker system prune -af --volumes
+            # 可以强制回收这些空间，这对批量拉取/推送场景至关重要。
             echo "开始清理磁盘空间"
             echo "=============================================================================="
+            docker rmi $image $new_image 2>/dev/null || true
+            docker system prune -af --volumes
             df -hT
             echo "=============================================================================="
-            docker rmi $image
-            docker rmi $new_image
             echo "磁盘空间清理完毕"
-            echo "=============================================================================="
-            df -hT
-            echo "=============================================================================="     
-            
         done < images.txt
